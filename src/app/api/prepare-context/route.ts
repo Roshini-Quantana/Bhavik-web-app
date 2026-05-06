@@ -7,6 +7,39 @@ export async function POST(req: Request) {
     const body = await req.json();
     const { url, language, voice, persona } = body;
 
+    // --- STRICT URL VALIDATION ---
+    if (!url || typeof url !== 'string') {
+      return NextResponse.json({ success: false, error: 'Invalid URL provided' }, { status: 400 });
+    }
+
+    try {
+      const parsedUrl = new URL(url.startsWith('http') ? url : `https://${url}`);
+      
+      // 1. Only allow http/https
+      if (!['http:', 'https:'].includes(parsedUrl.protocol)) {
+        return NextResponse.json({ success: false, error: 'Only HTTP/HTTPS protocols are allowed' }, { status: 400 });
+      }
+
+      // 2. Prevent SSRF (Block local/private IPs and common internal hostnames)
+      const hostname = parsedUrl.hostname.toLowerCase();
+      const privateIpRegex = /^(localhost|127\.|10\.|172\.(1[6-9]|2[0-9]|3[0-1])\.|192\.168\.|169\.254\.)/;
+      const internalHostnames = ['metadata.google.internal', 'kubernetes.default', 'instance-data'];
+      
+      if (privateIpRegex.test(hostname) || internalHostnames.some(h => hostname.includes(h))) {
+        return NextResponse.json({ success: false, error: 'Access to internal or private addresses is forbidden' }, { status: 403 });
+      }
+
+      // 3. Block suspicious extensions (e.g., direct download files)
+      const suspiciousExtensions = ['.exe', '.bin', '.sh', '.bat', '.msi', '.zip', '.rar'];
+      if (suspiciousExtensions.some(ext => parsedUrl.pathname.endsWith(ext))) {
+        return NextResponse.json({ success: false, error: 'Direct file downloads are not supported for scraping' }, { status: 400 });
+      }
+
+    } catch (e) {
+      return NextResponse.json({ success: false, error: 'Malformed URL' }, { status: 400 });
+    }
+    // --- END URL VALIDATION ---
+
     const N8N_WEBHOOK_URL = process.env.N8N_WEBHOOK_URL || 'https://qflow.quantana.top/webhook/scrape-company';
     
     // Default fallback data
