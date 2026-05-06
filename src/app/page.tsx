@@ -2,6 +2,9 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import axios from "axios";
 import { UltravoxSession, Transcript } from "ultravox-client";
+import { setLogLevel } from "livekit-client";
+
+setLogLevel("silent");
 
 export default function Home() {
   const [appState, setAppState] = useState<"idle" | "prep" | "ringing" | "live" | "ended">("idle");
@@ -25,6 +28,53 @@ export default function Home() {
   const targetAmpRef = useRef(0);
   const timerRef = useRef<any>(null);
   const uvSessionRef = useRef<UltravoxSession | null>(null);
+
+  // Handle Ringing Sound (Programmatic Fallback)
+  useEffect(() => {
+    let audioCtx: AudioContext | null = null;
+    let osc1: OscillatorNode | null = null;
+    let osc2: OscillatorNode | null = null;
+    let gainNode: GainNode | null = null;
+    let interval: any = null;
+
+    if (appState === "ringing") {
+      console.log("🔔 Playing Synthetic Ringing Tone...");
+      audioCtx = new (window.AudioContext || (window as any).webkitAudioContext)();
+      
+      const playRing = () => {
+        if (!audioCtx) return;
+        osc1 = audioCtx.createOscillator();
+        osc2 = audioCtx.createOscillator();
+        gainNode = audioCtx.createGain();
+
+        osc1.type = 'sine';
+        osc2.type = 'sine';
+        osc1.frequency.setValueAtTime(440, audioCtx.currentTime);
+        osc2.frequency.setValueAtTime(480, audioCtx.currentTime);
+
+        gainNode.gain.setValueAtTime(0, audioCtx.currentTime);
+        gainNode.gain.linearRampToValueAtTime(0.1, audioCtx.currentTime + 0.1);
+        gainNode.gain.linearRampToValueAtTime(0, audioCtx.currentTime + 2);
+
+        osc1.connect(gainNode);
+        osc2.connect(gainNode);
+        gainNode.connect(audioCtx.destination);
+
+        osc1.start();
+        osc2.start();
+        osc1.stop(audioCtx.currentTime + 2);
+        osc2.stop(audioCtx.currentTime + 2);
+      };
+
+      playRing();
+      interval = setInterval(playRing, 3000);
+    }
+
+    return () => {
+      if (interval) clearInterval(interval);
+      if (audioCtx) audioCtx.close();
+    };
+  }, [appState]);
 
   useEffect(() => {
     if (url.length > 2) {
