@@ -1,0 +1,222 @@
+{
+  "name": "Scrape Company Workflow (Final Fixed)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "scrape-company",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "webhook",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [
+        200,
+        300
+      ],
+      "webhookId": "scrape-company"
+    },
+    {
+      "parameters": {
+        "jsCode": "let url = $json.body?.url || \"\";\nif (url && !url.startsWith(\"http\")) url = \"https://\" + url;\nreturn [{ json: { url: url.trim() } }];"
+      },
+      "id": "normalize-url",
+      "name": "Normalize URL",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        400,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{$json.url}}",
+        "options": {
+          "redirect": {
+            "redirect": {
+              "followRedirects": true
+            }
+          },
+          "headers": {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/123.0.0.0 Safari/537.36",
+            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8",
+            "Referer": "https://www.google.com/"
+          },
+          "response": {
+            "response": {
+              "responseFormat": "text"
+            }
+          },
+          "timeout": 15000
+        }
+      },
+      "id": "http-request",
+      "name": "HTTP Request",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [
+        600,
+        300
+      ],
+      "alwaysOutputData": true,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const html = $json.data || \"\";\nconst url = $node[\"Normalize URL\"].json.url || \"\";\nconst domain = url.replace(/^https?:\\/\\//, '').replace('www.', '').split('.')[0];\nconst formattedDomain = domain.charAt(0).toUpperCase() + domain.slice(1);\n\nconst title = (html.match(/<title>(.*?)<\\/title>/i) || [])[1] || \"\";\nconst ogSite = (html.match(/property=\"og:site_name\" content=\"(.*?)\"/i) || [])[1] || \"\";\n\nconst cleanText = `[OG_SITE]: ${ogSite}\\n[TITLE]: ${title}\\n[DOMAIN]: ${formattedDomain}`;\n\nreturn [{ json: { cleanText, domain: formattedDomain } }];"
+      },
+      "id": "cleaner",
+      "name": "HTML Cleaner",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        800,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "document",
+        "modelId": {
+          "__rl": true,
+          "value": "models/gemini-1.5-flash",
+          "mode": "list"
+        },
+        "text": "Identify the company name. Priority: OG_SITE > TITLE > DOMAIN. Return ONLY JSON:\n{\n\"company_name\":\"\",\n\"summary\":\"\",\n\"industry\":\"\",\n\"pitch_angle\":\"\"\n}\n\nData:\n{{$json.cleanText}}",
+        "options": {}
+      },
+      "id": "gemini",
+      "name": "Gemini Analyze",
+      "type": "@n8n/n8n-nodes-langchain.googleGemini",
+      "typeVersion": 1,
+      "position": [
+        1000,
+        300
+      ],
+      "credentials": {
+        "googlePalmApi": {
+          "id": "9NT5t0sp94s9emf6",
+          "name": "Gemini - Bhavik"
+        }
+      },
+      "alwaysOutputData": true,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const text = $json.candidates?.[0]?.content?.parts?.[0]?.text || \"\";\nconst cleaned = text.replace(/```json|```/g, '').trim();\n\ntry {\n  const parsed = JSON.parse(cleaned);\n  let name = parsed.company_name;\n\n  if (!name || name.toLowerCase().includes(\"domain\") || name.toLowerCase().includes(\"title\")) {\n    name = $node[\"HTML Cleaner\"].json.domain || \"Unknown Company\";\n  }\n\n  return [{\n    json: {\n      company_name: name,\n      summary: parsed.summary || \"A professional business organization.\",\n      industry: parsed.industry || \"Services\",\n      pitch_angle: parsed.pitch_angle || \"General operational growth.\"\n    }\n  }];\n} catch {\n  return [{\n    json: {\n      company_name: $node[\"HTML Cleaner\"].json.domain || \"Unknown Company\",\n      summary: \"A leading organization in its field.\",\n      industry: \"Services\",\n      pitch_angle: \"Business development opportunities.\"\n    }\n  }];\n}"
+      },
+      "id": "parser",
+      "name": "Final Parser",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "allIncomingItems",
+        "options": {}
+      },
+      "id": "respond",
+      "name": "Respond",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [
+        1400,
+        300
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Normalize URL",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize URL": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request": {
+      "main": [
+        [
+          {
+            "node": "HTML Cleaner",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "HTML Cleaner",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTML Cleaner": {
+      "main": [
+        [
+          {
+            "node": "Gemini Analyze",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini Analyze": {
+      "main": [
+        [
+          {
+            "node": "Final Parser",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Final Parser",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Final Parser": {
+      "main": [
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "1abe0e4c2be794795d12bf72aa530a426a6f87aabad209ed6619bcaf0f666fb0"
+  }
+}
